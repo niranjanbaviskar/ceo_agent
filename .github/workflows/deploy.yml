@@ -1,0 +1,72 @@
+name: Deploy
+
+on:
+    push:
+        branches: [main, develop]
+    pull_request:
+        branches: [main, develop]
+
+jobs:
+    test-and-build:
+        runs-on: ubuntu-latest
+
+        services:
+            postgres:
+                image: postgres:16-alpine
+                env:
+                    POSTGRES_PASSWORD: postgres
+                    POSTGRES_DB: test_db
+                options: >-
+                    --health-cmd pg_isready
+                    --health-interval 10s
+                    --health-timeout 5s
+                    --health-retries 5
+                ports:
+                    - 5432:5432
+
+        steps:
+            - uses: actions/checkout@v4
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v4
+              with:
+                  node-version: "20"
+                  cache: "npm"
+
+            - name: Install dependencies
+              run: npm ci
+
+            - name: Run linter
+              run: npm run lint --workspaces
+
+            - name: Run tests
+              run: npm run test --workspaces
+              env:
+                  DATABASE_URL: ${{ secrets.DATABASE_URL_TEST }}
+
+            - name: Build
+              run: npm run build --workspaces
+
+    deploy:
+        needs: test-and-build
+        runs-on: ubuntu-latest
+        if: github.ref == 'refs/heads/main'
+
+        steps:
+            - uses: actions/checkout@v4
+
+            - name: Build Docker images
+              run: docker-compose build
+
+            - name: Push to registry
+              run: |
+                  docker login -u ${{ secrets.DOCKER_USERNAME }} -p ${{ secrets.DOCKER_PASSWORD }}
+                  docker tag ai-startup-os-backend:latest ${{ secrets.DOCKER_REGISTRY }}/ai-startup-backend:latest
+                  docker tag ai-startup-os-frontend:latest ${{ secrets.DOCKER_REGISTRY }}/ai-startup-frontend:latest
+                  docker push ${{ secrets.DOCKER_REGISTRY }}/ai-startup-backend:latest
+                  docker push ${{ secrets.DOCKER_REGISTRY }}/ai-startup-frontend:latest
+
+            - name: Deploy to production
+              run: |
+                  echo "Deploying to production..."
+                  # Add deployment commands here (e.g., kubectl apply, SSH, etc.)
